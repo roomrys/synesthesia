@@ -97,3 +97,14 @@ for (const id of Object.keys(registry.extractor)) {
         }
     });
 }
+
+test('extractor basic-pitch: a held note in pieces is joined, a sure re-pluck is not', async () => {
+    const { mergePieces } = await import('../js/extract/extractors/basic-pitch.js');
+    const onsets = Array.from({ length: 100 }, () => new Array(88).fill(0));
+    const k = 64 - 21;
+    onsets[0][k] = 0.9; onsets[20][k] = 0.55; onsets[40][k] = 0.9;
+    const note = (startFrame, durationFrames) => ({ startFrame, durationFrames, pitchMidi: 64, amplitude: 0.5 });
+    const out = mergePieces([note(0, 20), note(20, 20), note(40, 20)], onsets, 11, 0.7);
+    assertEqual(out.map((n) => `${n.startFrame}+${n.durationFrames}`).join(' '), '0+40 40+20');
+    assertEqual(mergePieces([note(0, 20), note(20, 20)], onsets, 11, 0).length, 2, 'off:');
+});

@@ -15,6 +15,9 @@
 //      notes are also traced from the strongest remaining frames (Basic Pitch's
 //      own app does; off here, as it turns overtones into notes). Notes shorter
 //      than `minNoteSeconds` are dropped.
+//   4. A piece that starts right where the same pitch ends, at an onset the model
+//      isn't sure of (under `mergeOnset`), continues it: a swelling held note
+//      isn't played again (mergePieces).
 //
 // The model and TensorFlow.js (about 2 MB) are only fetched when this extractor
 // is first used.
@@ -29,7 +32,8 @@ const defaults = {
     frameThreshold: 0.3,   // how sure a note must be to keep sounding
     minNoteSeconds: 0.127, // drop notes shorter than this (Basic Pitch's default, 11 frames)
     melodia: false,        // also trace notes with no clear start from the strongest frames (Basic Pitch's app: on; it adds overtones as notes)
-    bridgeSeconds: 0.05,   // a note carries on through a dip this short (Basic Pitch's default: 11 frames, 0.128 s)
+    bridgeSeconds: 0.128,  // a note carries on through a dip this short (Basic Pitch's default, 11 frames)
+    mergeOnset: 0.7,       // a note right after the same note, starting less surely than this, continues it (0 = off)
 };
 
 const settings = [
@@ -47,6 +51,11 @@ const settings = [
         key: 'bridgeSeconds', label: 'Bridge gaps', min: 0.01, max: 0.2, step: 0.01,
         format: (v) => `${Math.round(v * 1000)} ms`,
         help: 'A note carries on through a dip this short. Lower it if the same note played twice comes out as one.',
+    },
+    {
+        key: 'mergeOnset', label: 'Join pieces', min: 0, max: 0.95, step: 0.05,
+        format: (v) => (v === 0 ? 'off' : v.toFixed(2)),
+        help: 'A note that starts right where the same note ends, less surely than this, continues it. Raise it if held notes come out in pieces; lower it if quick re-plucks of one note merge.',
     },
     {
         key: 'minNoteSeconds', label: 'Shortest note', min: 0.03, max: 0.5, step: 0.01,
@@ -86,6 +95,33 @@ export async function basicPitchMaps(samples, { onProgress, signal } = {}) {
     return { frames, onsets, contours };
 }
 
+/**
+ * Basic Pitch starts a note at every onset peak, so a held note whose level
+ * swells (a pumping pad, a vowel) comes out in pieces. A piece that starts
+ * where the same pitch's last note ends (within `bridge` frames), at an onset
+ * under `mergeOnset`, continues that note. A re-plucked string has a sure onset.
+ */
+export function mergePieces(notes, onsets, bridge, mergeOnset) {
+    if (!(mergeOnset > 0)) return notes;
+    const sure = (n) => {
+        let best = 0;
+        for (let f = Math.max(0, n.startFrame - 1); f <= Math.min(onsets.length - 1, n.startFrame + 1); f++) best = Math.max(best, onsets[f][n.pitchMidi - 21] ?? 0);
+        return best;
+    };
+    const sorted = [...notes].sort((a, b) => a.pitchMidi - b.pitchMidi || a.startFrame - b.startFrame);
+    const out = [];
+    for (const n of sorted) {
+        const prev = out[out.length - 1];
+        const prevEnd = prev ? prev.startFrame + prev.durationFrames : -Infinity;
+        if (prev && prev.pitchMidi === n.pitchMidi && n.startFrame <= prevEnd + bridge && sure(n) < mergeOnset) {
+            const end = Math.max(prevEnd, n.startFrame + n.durationFrames);
+            const total = prev.durationFrames + n.durationFrames;
+            out[out.length - 1] = { ...prev, durationFrames: end - prev.startFrame, amplitude: (prev.amplitude * prev.durationFrames + n.amplitude * n.durationFrames) / total };
+        } else out.push({ ...n });
+    }
+    return out.sort((a, b) => a.startFrame - b.startFrame);
+}
+
 export default {
     id: 'basic-pitch',
     name: 'Basic Pitch (polyphonic, trained)',
@@ -101,10 +137,11 @@ export default {
         if (signal?.aborted) throw abortError();
         const minFrames = Math.max(1, Math.round(options.minNoteSeconds * FRAMES_PER_SECOND));
         const midiHz = (m) => 440 * 2 ** ((m - 69) / 12);
-        const events = decode.noteFramesToTime(decode.addPitchBendsToNoteEvents(contours,
-            decode.outputToNotesPoly(frames, onsets, options.onsetThreshold, options.frameThreshold, minFrames,
-                true, midiHz(maxMidi + 0.5), midiHz(minMidi - 0.5), options.melodia,
-                Math.max(1, Math.round(options.bridgeSeconds * FRAMES_PER_SECOND)))));
+        const bridge = Math.max(1, Math.round(options.bridgeSeconds * FRAMES_PER_SECOND));
+        const onsetMap = onsets.map((row) => row.slice());   // the decoder zeroes parts of its inputs
+        const decoded = decode.outputToNotesPoly(frames, onsets, options.onsetThreshold, options.frameThreshold, minFrames,
+            true, midiHz(maxMidi + 0.5), midiHz(minMidi - 0.5), options.melodia, bridge);
+        const events = decode.noteFramesToTime(decode.addPitchBendsToNoteEvents(contours, mergePieces(decoded, onsetMap, bridge, options.mergeOnset)));
         const notes = events
             .map((e) => ({
                 midi: e.pitchMidi,
