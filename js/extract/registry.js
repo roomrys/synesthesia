@@ -10,6 +10,7 @@ export const registry = {
     },
     extractor: {
         yin: () => import('./extractors/yin.js'),
+        'basic-pitch': () => import('./extractors/basic-pitch.js'),
     },
     voice: {
         tone: () => import('./voices/tone.js'),

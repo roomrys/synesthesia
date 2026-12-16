@@ -10,7 +10,7 @@
 
 export const config = {
     sources: ['tab', 'file'],
-    extractor: 'none',   // YIN only finds one note at a time; try it with ?extractor=yin
+    extractor: 'none',   // try ?extractor=yin (one note at a time) or ?extractor=basic-pitch (chords, trained)
     voice: 'tone',
     codec: 'json',
     storage: ['folder', 'download'],

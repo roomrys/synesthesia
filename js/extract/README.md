@@ -116,7 +116,8 @@ after a confirmation.
 
 The detector list also has **None (draw notes by hand)**, and it is the
 default (`extractor: 'none'` in `config.js`), because YIN only finds one note at a
-time and misses most of a full mix. Use `?extractor=yin` to start with YIN. None
+time and misses most of a full mix. Use `?extractor=yin` to start with YIN, or
+`?extractor=basic-pitch` for Spotify's Basic Pitch, which finds chords. None
 isn't a registered extractor, because the contract tests require every extractor
 to find notes. It is the `NO_EXTRACTOR` value in `registry.js`, handled by the
 page: the timeline starts with no notes, the spectrogram is turned on if no
@@ -244,7 +245,7 @@ saves the per-frame numbers as `<name>.analysis.json`. That file contains no aud
 |---|---|---|
 | `yin` | ✅ | Our own YIN implementation. One note at a time; best on a single voice or instrument. |
 | `pitchy` | 📝 | McLeod pitch method via [pitchy](https://github.com/ianprime0509/pitchy) (MIT). |
-| `basic-pitch` | 📝 | Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts) (Apache-2.0). Handles chords; better on full mixes. |
+| `basic-pitch` | ✅ | Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts) (Apache-2.0): a small trained network, run with TensorFlow.js. Finds several notes at once, from any instrument. The model and TensorFlow.js (about 2 MB, vendored in `js/vendor/`) are fetched only when it's chosen. Two changes from Basic Pitch's own app: notes aren't also traced from the strongest leftover frames (that turned overtones into notes), and a note bridges dips of 50 ms, not 128 ms (so the same note played twice stays two notes). Try it with `?extractor=basic-pitch`. |
 
 ### Voice 🚧
 Plays notes so you can check a transcription by ear.
@@ -370,6 +371,7 @@ js/extract/
   capture-worklet.js       AudioWorklet for live sources
   sources/                 live.js (shared), tab.js, file.js
   extractors/              index.js (runExtractor), yin.js      (pure)
+                           basic-pitch.js (loads ../vendor/)
   voices/                  tone.js
   codecs/                  json.js                              (pure)
   storage/                 folder.js, download.js
@@ -401,9 +403,8 @@ js/extract/
 2. ✅ **Note range filter:** the pitch crop.
 3. ✅ **Debug layers and hand editing:** spectrogram, harmonic sum, note editing
    with snapping, groups and overtone guides, and no detector by default.
-4. 🚧 **More sources and extractors:** mic, pitchy, Basic Pitch. YIN finds one
-   note at a time, so chords and full mixes need a polyphonic extractor: Basic
-   Pitch, or a classical one built on the harmonic-sum layer.
+4. 🚧 **More sources and extractors:** mic, pitchy. ✅ Basic Pitch, for chords
+   and full mixes (YIN finds one note at a time).
 5. ✅ **MIDI codec:** read and write `.mid` (the tabs page opens them).
 6. 📝 **Parts:** separate notes by instrument or guitar part (`Note.part`).
 7. 📝 **Beat grid:** a tempo and beats estimated from the onsets, to snap to.
