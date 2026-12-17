@@ -10,7 +10,7 @@
 
 export const config = {
     sources: ['tab', 'file'],
-    extractor: 'none',   // try ?extractor=yin (one note at a time) or ?extractor=basic-pitch (chords, trained)
+    extractor: 'basic-pitch',   // Spotify's Basic Pitch (chords, trained); try ?extractor=yin or ?extractor=none
     voice: 'tone',
     codec: 'json',
     storage: ['folder', 'download'],

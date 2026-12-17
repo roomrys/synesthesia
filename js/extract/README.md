@@ -114,11 +114,10 @@ free-form name and value rows (tuning, capo, tempo…), saved as `extra`.
 Edited notes are saved like detected ones. Finding notes again replaces them,
 after a confirmation.
 
-The detector list also has **None (draw notes by hand)**, and it is the
-default (`extractor: 'none'` in `config.js`), because YIN only finds one note at a
-time and misses most of a full mix. Use `?extractor=yin` to start with YIN, or
-`?extractor=basic-pitch` for Spotify's Basic Pitch, which finds chords. None
-isn't a registered extractor, because the contract tests require every extractor
+The default detector is Spotify's Basic Pitch (`extractor: 'basic-pitch'` in
+`config.js`), which finds chords in a full mix. Use `?extractor=yin` to start with
+YIN, which finds one note at a time. The detector list also has **None (draw notes
+by hand)**, or `?extractor=none`. None isn't a registered extractor, because the contract tests require every extractor
 to find notes. It is the `NO_EXTRACTOR` value in `registry.js`, handled by the
 page: the timeline starts with no notes, the spectrogram is turned on if no
 layer is showing, and edit mode is on. Its button, **Clear notes**, starts over.
@@ -329,7 +328,7 @@ export const registry = {
 ```js
 export const config = {
   sources: ['tab', 'file'],          // every supported one is offered on the page
-  extractor: 'none',                 // or 'yin'; 'none' = draw notes by hand
+  extractor: 'basic-pitch',          // or 'yin'; 'none' = draw notes by hand
   voice: 'tone',
   codec: 'json',
   storage: ['folder', 'download'],   // fallback list: first one that isSupported()
