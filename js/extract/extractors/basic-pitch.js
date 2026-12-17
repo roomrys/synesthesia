@@ -19,7 +19,8 @@
 //      isn't sure of (under `mergeOnset`), continues it: a swelling held note
 //      isn't played again (mergePieces).
 //   5. Guitar-friendly (`guitar`): notes fold by octaves into E2–E6, and at most
-//      `maxNotes` sound at once, the top line first (guitarFriendly).
+//      `maxNotes` sound at once, the melody first: the line that moves most
+//      smoothly, so a tune under strummed chords stays the tune (guitarFriendly).
 //
 // The model and TensorFlow.js (about 2 MB) are only fetched when this extractor
 // is first used.
@@ -44,7 +45,7 @@ const settings = [
     {
         key: 'maxNotes', label: 'Notes at once', min: 1, max: 6, step: 1,
         format: (v) => `${v}`,
-        help: 'The most notes sounding at once. The highest note sounding always stays; the others are the loudest.',
+        help: 'The most notes sounding at once. The melody (the line that moves most smoothly) always plays; the others are the loudest.',
     },
     {
         key: 'onsetThreshold', label: 'Note start', min: 0.05, max: 0.95, step: 0.05,
@@ -134,15 +135,59 @@ export function mergePieces(notes, onsets, bridge, mergeOnset) {
 const GUITAR = { low: 40, high: 88 };   // E2 (open low string) to E6 (24th fret, high string)
 
 /**
+ * The melody: the line through the notes, one at a time, that maximises
+ *   Σ (½ + ½ loudness + `heightPerOctave` · octaves above E3) − `leapCost` · Σ semitones of leap beyond a whole step
+ * (each note counts mostly for being there: a tune is many notes in small steps,
+ * a held bass or a strum is few, however loud)
+ * by dynamic programming over the notes in time order (each next note starts at
+ * least 60 ms after the one before). A leap after a rest of `restSeconds` or more
+ * costs a third. A tune keeps to small steps, so it's followed under chords
+ * strummed over it, where the highest note would jump to the chord.
+ * Returns the set of melody notes.
+ */
+export function melodyOf(notes, { leapCost = 0.04, heightPerOctave = 0.25, restSeconds = 0.4, window = 3 } = {}) {
+    const order = [...notes].sort((a, b) => a.start - b.start);
+    const best = new Float64Array(order.length);
+    const from = new Int32Array(order.length).fill(-1);
+    let first = 0, beyond = 0, beyondArg = -1;
+    for (let i = 0; i < order.length; i++) {
+        const c = order[i];
+        while (order[first].start < c.start - window) {
+            if (best[first] > beyond) { beyond = best[first]; beyondArg = first; }
+            first++;
+        }
+        let prev = beyond, arg = beyondArg;   // after a long rest, from anything earlier
+        for (let p = first; p < i; p++) {
+            const q = order[p];
+            if (q.start > c.start - 0.06) break;
+            const leap = Math.max(0, Math.abs(c.midi - q.midi) - 2) * leapCost;
+            const rest = c.start - (q.start + q.duration) >= restSeconds;
+            const v = best[p] - (rest ? leap / 3 : leap);
+            if (v > prev) { prev = v; arg = p; }
+        }
+        best[i] = 0.5 + 0.5 * c.velocity + heightPerOctave * (c.midi - 52) / 12 + prev;
+        from[i] = arg;
+    }
+    let end = -1;
+    for (let i = 0; i < order.length; i++) if (end < 0 || best[i] > best[end]) end = i;
+    const line = new Set();
+    for (let i = end; i >= 0; i = from[i]) line.add(order[i]);
+    return line;
+}
+
+/**
  * Guitar-friendly notes:
  *  1. Range: a note below E2 or above E6 moves by octaves into it (a synth bass
  *     at C2 is played at C3), unless that note is already sounding there.
- *  2. At most `maxNotes` at once, taken in time order. A new note joins if
- *     there's room. If not, it's compared with the weakest of the notes still
- *     sounding: the highest note sounding (the top line, where a melody usually
- *     is) always counts as strongest, the rest by loudness. The weaker one gives
- *     way: a new note is dropped, a sounding one is cut short where the new one
- *     starts (a string stopped to play another).
+ *  2. The melody (melodyOf): the line that continues most smoothly, not simply
+ *     the highest note, so a tune under strummed chords is still the tune. Its
+ *     notes get `part: 'melody'`.
+ *  3. At most `maxNotes` at once, taken in time order. A new note joins if
+ *     there's room. If not: a melody note always plays, in place of the quietest
+ *     other note sounding (or the melody note before it, if that's all there is);
+ *     any other note plays only if it's louder than the quietest other note
+ *     sounding. The loser gives way: a new note is dropped, a sounding one is cut
+ *     short where the new one starts (a string stopped to play another).
  */
 export function guitarFriendly(notes, { maxNotes = 2 } = {}) {
     const moved = [];
@@ -153,17 +198,22 @@ export function guitarFriendly(notes, { maxNotes = 2 } = {}) {
         if (midi !== n.midi && moved.some((m) => m.midi === midi && m.start <= n.start + 0.03 && m.start + m.duration > n.start)) continue;
         moved.push(midi === n.midi ? n : { ...n, midi });
     }
+    const line = melodyOf(moved);
+    const tagged = moved.map((n) => (line.has(n) ? { ...n, part: 'melody' } : n));
+    const isMelody = (x) => x.part === 'melody';
     const kept = [];
-    for (const n of moved) {
+    for (const n of tagged) {
         const sounding = kept.filter((k) => k.start + k.duration > n.start + 1e-6);
         if (sounding.length < maxNotes) { kept.push(n); continue; }
-        const top = Math.max(n.midi, ...sounding.map((k) => k.midi));
-        const strength = (x) => (x.midi === top ? Infinity : x.velocity);
-        const weakest = sounding.reduce((a, b) => (strength(b) < strength(a) ? b : a));
-        if (strength(n) <= strength(weakest)) continue;
-        const cut = n.start - weakest.start;
-        const i = kept.indexOf(weakest);
-        if (cut > 0.03) kept[i] = { ...weakest, duration: cut };
+        const others = sounding.filter((k) => !isMelody(k));
+        const quietest = others.length ? others.reduce((a, b) => (b.velocity < a.velocity ? b : a)) : null;
+        let victim;
+        if (isMelody(n)) victim = quietest ?? sounding.reduce((a, b) => (b.start < a.start ? b : a));
+        else if (quietest && n.velocity > quietest.velocity) victim = quietest;
+        else continue;
+        const cut = n.start - victim.start;
+        const i = kept.indexOf(victim);
+        if (cut > 0.03) kept[i] = { ...victim, duration: cut };
         else kept.splice(i, 1);
         kept.push(n);
     }
