@@ -108,3 +108,16 @@ test('extractor basic-pitch: a held note in pieces is joined, a sure re-pluck is
     assertEqual(out.map((n) => `${n.startFrame}+${n.durationFrames}`).join(' '), '0+40 40+20');
     assertEqual(mergePieces([note(0, 20), note(20, 20)], onsets, 11, 0).length, 2, 'off:');
 });
+
+test('extractor basic-pitch: guitar-friendly notes fold into range and keep the top line, two at once', async () => {
+    const { guitarFriendly } = await import('../js/extract/extractors/basic-pitch.js');
+    const n = (midi, start, duration, velocity) => ({ midi, start, duration, velocity });
+    const out = guitarFriendly([
+        n(36, 0, 2, 0.9),     // C2 bass: folds to C3
+        n(64, 0, 2, 0.3),     // a quiet E4 over it
+        n(55, 0.5, 1, 0.6),   // G3 in between: the cap is full, and it's quieter than the bass: dropped
+        n(72, 1, 0.5, 0.2),   // a quiet C5 on top: the new top line; the E4 under it is now the quieter of the rest, and is cut
+    ], { maxNotes: 2 });
+    const show = out.map((x) => `${x.midi}@${x.start}/${x.duration}`).join(' ');
+    assertEqual(show, '48@0/2 64@0/1 72@1/0.5', 'notes:');
+});

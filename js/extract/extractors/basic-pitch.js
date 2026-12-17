@@ -18,6 +18,8 @@
 //   4. A piece that starts right where the same pitch ends, at an onset the model
 //      isn't sure of (under `mergeOnset`), continues it: a swelling held note
 //      isn't played again (mergePieces).
+//   5. Guitar-friendly (`guitar`): notes fold by octaves into E2–E6, and at most
+//      `maxNotes` sound at once, the top line first (guitarFriendly).
 //
 // The model and TensorFlow.js (about 2 MB) are only fetched when this extractor
 // is first used.
@@ -34,9 +36,16 @@ const defaults = {
     melodia: false,        // also trace notes with no clear start from the strongest frames (Basic Pitch's app: on; it adds overtones as notes)
     bridgeSeconds: 0.128,  // a note carries on through a dip this short (Basic Pitch's default, 11 frames)
     mergeOnset: 0.7,       // a note right after the same note, starting less surely than this, continues it (0 = off)
+    guitar: true,          // fold notes into a guitar's range (E2–E6) by octaves
+    maxNotes: 2,           // at most this many notes at once (6 = a guitar's strings)
 };
 
 const settings = [
+    {
+        key: 'maxNotes', label: 'Notes at once', min: 1, max: 6, step: 1,
+        format: (v) => `${v}`,
+        help: 'The most notes sounding at once. The highest note sounding always stays; the others are the loudest.',
+    },
     {
         key: 'onsetThreshold', label: 'Note start', min: 0.05, max: 0.95, step: 0.05,
         format: (v) => v.toFixed(2),
@@ -122,6 +131,45 @@ export function mergePieces(notes, onsets, bridge, mergeOnset) {
     return out.sort((a, b) => a.startFrame - b.startFrame);
 }
 
+const GUITAR = { low: 40, high: 88 };   // E2 (open low string) to E6 (24th fret, high string)
+
+/**
+ * Guitar-friendly notes:
+ *  1. Range: a note below E2 or above E6 moves by octaves into it (a synth bass
+ *     at C2 is played at C3), unless that note is already sounding there.
+ *  2. At most `maxNotes` at once, taken in time order. A new note joins if
+ *     there's room. If not, it's compared with the weakest of the notes still
+ *     sounding: the highest note sounding (the top line, where a melody usually
+ *     is) always counts as strongest, the rest by loudness. The weaker one gives
+ *     way: a new note is dropped, a sounding one is cut short where the new one
+ *     starts (a string stopped to play another).
+ */
+export function guitarFriendly(notes, { maxNotes = 2 } = {}) {
+    const moved = [];
+    for (const n of [...notes].sort((a, b) => a.start - b.start)) {
+        let midi = n.midi;
+        while (midi < GUITAR.low) midi += 12;
+        while (midi > GUITAR.high) midi -= 12;
+        if (midi !== n.midi && moved.some((m) => m.midi === midi && m.start <= n.start + 0.03 && m.start + m.duration > n.start)) continue;
+        moved.push(midi === n.midi ? n : { ...n, midi });
+    }
+    const kept = [];
+    for (const n of moved) {
+        const sounding = kept.filter((k) => k.start + k.duration > n.start + 1e-6);
+        if (sounding.length < maxNotes) { kept.push(n); continue; }
+        const top = Math.max(n.midi, ...sounding.map((k) => k.midi));
+        const strength = (x) => (x.midi === top ? Infinity : x.velocity);
+        const weakest = sounding.reduce((a, b) => (strength(b) < strength(a) ? b : a));
+        if (strength(n) <= strength(weakest)) continue;
+        const cut = n.start - weakest.start;
+        const i = kept.indexOf(weakest);
+        if (cut > 0.03) kept[i] = { ...weakest, duration: cut };
+        else kept.splice(i, 1);
+        kept.push(n);
+    }
+    return kept;
+}
+
 export default {
     id: 'basic-pitch',
     name: 'Basic Pitch (polyphonic, trained)',
@@ -151,7 +199,8 @@ export default {
                 confidence: Math.max(0, Math.min(1, e.amplitude)),
             }))
             .filter((n) => n.duration > 0);
+        const playable = options.guitar ? guitarFriendly(notes, options) : notes;
         onProgress?.(1);
-        return { notes, stats: { frames: frames.length, notes: notes.length } };
+        return { notes: playable, stats: { frames: frames.length, found: notes.length, notes: playable.length } };
     },
 };
