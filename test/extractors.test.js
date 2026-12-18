@@ -97,3 +97,32 @@ for (const id of Object.keys(registry.extractor)) {
         }
     });
 }
+
+test('extractor basic-pitch: a held note in pieces is joined, a sure re-pluck is not', async () => {
+    const { mergePieces } = await import('../js/extract/extractors/basic-pitch.js');
+    const onsets = Array.from({ length: 100 }, () => new Array(88).fill(0));
+    const k = 64 - 21;
+    onsets[0][k] = 0.9; onsets[20][k] = 0.55; onsets[40][k] = 0.9;
+    const note = (startFrame, durationFrames) => ({ startFrame, durationFrames, pitchMidi: 64, amplitude: 0.5 });
+    const out = mergePieces([note(0, 20), note(20, 20), note(40, 20)], onsets, 11, 0.7);
+    assertEqual(out.map((n) => `${n.startFrame}+${n.durationFrames}`).join(' '), '0+40 40+20');
+    assertEqual(mergePieces([note(0, 20), note(20, 20)], onsets, 11, 0).length, 2, 'off:');
+});
+
+test('extractor basic-pitch: guitar-friendly notes fold into range, two at once, the melody first', async () => {
+    const { guitarFriendly } = await import('../js/extract/extractors/basic-pitch.js');
+    const n = (midi, start, duration, velocity) => ({ midi, start, duration, velocity });
+    const show = (notes) => notes.map((x) => `${x.midi}@${x.start}${x.part === 'melody' ? '*' : ''}`).join(' ');
+    // A C2 bass folds to C3; the line E4 D4 E4 is the melody; a louder G3 can't take its place.
+    const folded = guitarFriendly([n(36, 0, 2, 0.9), n(64, 0, 0.5, 0.3), n(62, 0.5, 0.5, 0.3), n(55, 0.5, 1, 0.6), n(64, 1, 0.5, 0.3)], { maxNotes: 2 });
+    assertEqual(show(folded), '48@0 64@0* 62@0.5* 64@1*', 'folded:');
+    // A low tune, then the same tune with a chord strummed over it: the tune stays the melody.
+    const tune = [56, 52, 51, 52, 51, 45];
+    const notes = [];
+    tune.forEach((m, i) => notes.push(n(m, i * 0.33, 0.33, 0.5)));
+    tune.forEach((m, i) => notes.push(n(m, 2 + i * 0.33, 0.33, 0.5)));
+    for (let k = 0; k < 3; k++) [59, 64, 67].forEach((m) => notes.push(n(m, 2 + k * 0.66, 0.66, 0.5)));
+    const out = guitarFriendly(notes, { maxNotes: 2 });
+    const repeat = out.filter((x) => x.part === 'melody' && x.start >= 2).map((x) => x.midi);
+    assertEqual(repeat.join(' '), tune.join(' '), 'the repeat\'s melody:');
+});

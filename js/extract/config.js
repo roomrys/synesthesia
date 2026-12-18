@@ -10,7 +10,7 @@
 
 export const config = {
     sources: ['tab', 'file'],
-    extractor: 'none',   // YIN only finds one note at a time; try it with ?extractor=yin
+    extractor: 'basic-pitch',   // Spotify's Basic Pitch (chords, trained); try ?extractor=yin or ?extractor=none
     voice: 'tone',
     codec: 'json',
     storage: ['folder', 'download'],

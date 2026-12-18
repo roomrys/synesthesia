@@ -267,10 +267,19 @@ test('page: song details, dragging a crop past the edge, and keeping notes for n
     }
 });
 
-test('page: with the default config there is no detector; new audio opens ready to draw notes', async () => {
+test('page: the default detector is Basic Pitch', async () => {
     const { frame, doc } = await loadPage('sources=file');
     try {
-        assertEqual(doc.getElementById('extractorSelect').value, 'none', 'default detector:');
+        assertEqual(doc.getElementById('extractorSelect').value, 'basic-pitch', 'default detector:');
+    } finally {
+        frame.remove();
+    }
+});
+
+test('page: with no detector, new audio opens ready to draw notes', async () => {
+    const { frame, doc } = await loadPage('sources=file&extractor=none');
+    try {
+        assertEqual(doc.getElementById('extractorSelect').value, 'none', 'detector:');
         await openWav(doc, 'tune.wav', [{ seconds: 0.2 }, { midi: 64, seconds: 0.4 }, { seconds: 0.2 }]);
         const notesStatus = doc.getElementById('notesStatus');
         await waitFor(() => /No detector/.test(notesStatus.textContent), 15000, 'no-detector status');
